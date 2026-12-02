@@ -14,10 +14,8 @@
 //! assert_eq!(entry_type.unwrap(), EntryType::Directory);
 //! ```
 
-mod pb_error;
-
-use pb_error::PBError;
 use std::fs::File;
+use std::io;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -34,11 +32,8 @@ pub enum EntryType {
     Other,
 }
 
-pub fn entry_type(path: &Path) -> Result<EntryType, PBError> {
-    let metadata = match path.metadata() {
-        Ok(metadata) => metadata,
-        Err(error) => return Err(PBError::new(error.to_string())),
-    };
+pub fn entry_type(path: &Path) -> io::Result<EntryType> {
+    let metadata = path.metadata()?;
     if metadata.is_dir() {
         Ok(EntryType::Directory)
     } else if metadata.is_file() {
@@ -52,24 +47,18 @@ const fn is_probably_binary(c: &u8) -> bool {
     matches!(c, b'\0'..=b'\x07' | b'\x0e'..=b'\x1f' | b'\x7F')
 }
 
-fn guess_file_type(path: &Path, len: u64) -> Result<FileType, PBError> {
-    let mut f = match File::open(path) {
-        Ok(f) => f,
-        Err(error) => return Err(PBError::new(error.to_string())),
-    };
+fn guess_file_type(path: &Path, len: u64) -> io::Result<FileType> {
+    let mut f = File::open(path)?;
     let mut bucket = [0; 256];
 
     // Check the first 256 bytes
-    let i = match f.read(&mut bucket) {
-        Ok(i) => i,
-        Err(error) => return Err(PBError::new(error.to_string())),
-    };
+    let i = f.read(&mut bucket)?;
     let file_type = if bucket.iter().take(i).any(is_probably_binary) {
         FileType::Binary
     } else {
         FileType::Text
     };
-    // If the first part looks to be binary, assume it is
+    // If the first part looks to be binary, assume the whole file is binary
     if file_type == FileType::Binary {
         return Ok(FileType::Binary);
     }
@@ -79,13 +68,8 @@ fn guess_file_type(path: &Path, len: u64) -> Result<FileType, PBError> {
     }
 
     // If the first 256 bytes look like text, check the last 256 bytes as well
-    if let Err(error) = f.seek(SeekFrom::End(-256)) {
-        return Err(PBError::new(error.to_string()));
-    }
-    let i = match f.read(&mut bucket) {
-        Ok(i) => i,
-        Err(error) => return Err(PBError::new(error.to_string())),
-    };
+    f.seek(SeekFrom::End(-256))?;
+    let i = f.read(&mut bucket)?;
     if bucket.iter().take(i).any(is_probably_binary) {
         Ok(FileType::Binary)
     } else {
